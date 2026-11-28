@@ -29,10 +29,6 @@
         <Reference Include="lib\*.exe" Private="False"/>
     </ItemGroup>
 
-    <ItemGroup>
-        <None Remove="$(RootNamespace)\manifest.json"/>
-    </ItemGroup>
-
     <Target Name="PreBuild" BeforeTargets="PreBuildEvent">
         <ItemGroup>
             <PluginInfoLines Include="internal static class PluginInfo {"/>
@@ -49,48 +45,6 @@
             <BuildFiles Include="$(Outdir)\*"/>
         </ItemGroup>
         <Copy SourceFiles="@(BuildFiles)" DestinationFolder="$(ProjectDir)$(RootNamespace)\plugins"/>
-    </Target>
-
-    <UsingTask TaskName="RegexReplaceTask" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll" TaskFactory="RoslynCodeTaskFactory">
-        <ParameterGroup>
-            <InputFile/>
-            <VersionValue Required="true"/>
-            <AssemblyName Required="true"/>
-            <ProductDescription Required="true"/>
-            <Product Required="true"/>
-        </ParameterGroup>
-        <Task>
-            <Using Namespace="System.IO"/>
-            <Using Namespace="System.Text.RegularExpressions"/>
-            <Code Type="Fragment" Language="cs">
-                <![CDATA[
-          string content = File.ReadAllText(InputFile);
-
-          // Replace "version"
-          content = Regex.Replace(content, @"""version"":\s*""[^""]*""", $@"""version"": ""{VersionValue}""");
-
-          // Replace "id"
-          content = Regex.Replace(content, @"""id"":\s*""[^""]*""", $@"""id"": ""{AssemblyName}""");
-
-          // Replace "name"
-          content = Regex.Replace(content, @"""name"":\s*""[^""]*""", $@"""name"": ""{Product}""");
-
-          // Replace "description"
-          content = Regex.Replace(content, @"""description"":\s*""[^""]*""", $@"""description"": ""{ProductDescription}""");
-
-          File.WriteAllText(InputFile, content);
-        ]]>
-            </Code>
-        </Task>
-    </UsingTask>
-
-    <Target Name="UpdateModInfo" AfterTargets="Build">
-        <RegexReplaceTask
-                InputFile="$(ProjectDir)$(RootNamespace)\manifest.json"
-                VersionValue="$(Version)"
-                AssemblyName="$(AssemblyName)"
-                ProductDescription="$(ProductDescription)"
-                Product="$(Product)"/>
     </Target>
 
     <Target Name="ZipProjectDirectory" AfterTargets="Build">

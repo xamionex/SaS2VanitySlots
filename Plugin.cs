@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.NET.Common;
@@ -76,15 +77,11 @@ public class SaS2VanitySlotsPlugin : BasePlugin
         VanityStore.Init(Config);
 
         // Register with SaS2ModOptions so they appear in the in-game Mod Options menu.
-        if (SaS2ModOptionsApi.IsAvailable)
+        var modOptionsType = Type.GetType("SaS2ModOptions.SaS2ModOptions, amione.SaS2ModOptions");
+        if (modOptionsType != null)
         {
-            SaS2ModOptionsApi.RegisterConfig(_perCharacterEntry, "Vanity Slots", "Per Character", 0);
-            SaS2ModOptionsApi.RegisterConfig(_showAllItemsEntry, "Vanity Slots", "Show All Items", 1);
-            SaS2ModOptionsApi.RegisterKeybind(_nakedKeybindEntry, "Vanity Slots", "Naked Toggle", 2);
-            SaS2ModOptionsApi.RegisterConfig(_wrapDownEntry, "Vanity Slots", "Wrap Around When Going Down", 3);
-            SaS2ModOptionsApi.RegisterConfig(_wrapUpEntry, "Vanity Slots", "Wrap Around When Going Up", 4);
-            SaS2ModOptionsApi.RegisterConfig(_menuScaleEntry, "Vanity Slots", "Menu Scale", 5);
-            Log.LogInfo("Registered with SaS2ModOptions.");
+            TryRegisterModOptions();
+            Log.LogInfo("Registered configs with SaS2ModOptions.");
         }
         else
         {
@@ -102,6 +99,17 @@ public class SaS2VanitySlotsPlugin : BasePlugin
         return base.Unload();
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TryRegisterModOptions()
+    {
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_perCharacterEntry, "Vanity Slots", "Per Character", 0);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_showAllItemsEntry, "Vanity Slots", "Show All Items", 1);
+        SaS2ModOptions.SaS2ModOptions.RegisterKeybind(_nakedKeybindEntry, "Vanity Slots", "Naked Toggle", 2);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_wrapDownEntry, "Vanity Slots", "Wrap Around When Going Down", 3);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_wrapUpEntry, "Vanity Slots", "Wrap Around When Going Up", 4);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_menuScaleEntry, "Vanity Slots", "Menu Scale", 5);
+    }
+
     /// Live-read of the ShowAllItems toggle (consumed by VanityStore when building picker lists).
     internal static bool ShowAllItems => _showAllItemsEntry != null && _showAllItemsEntry.Value;
 
@@ -116,56 +124,4 @@ public class SaS2VanitySlotsPlugin : BasePlugin
 
     /// Live-read of the menu scale. Clamped to 0.5 - 2.0 where it is used.
     internal static float MenuScale => _menuScaleEntry != null ? _menuScaleEntry.Value : 1f;
-}
-
-/// <summary>
-/// Thin wrapper over SaS2ModOptions.SaS2ModOptions so this assembly does not hard-crash if that
-/// plugin is absent. The methods are resolved by reflection and no-op if the assembly is missing.
-/// SaS2ModOptions is a soft dependency: the mod works without it (config file only), and with it the
-/// settings show up in the in-game Mod Options menu.
-/// </summary>
-internal static class SaS2ModOptionsApi
-{
-    private static readonly bool _available;
-    private static readonly Action<ConfigEntryBase, string, string, int> _registerConfig;
-    private static readonly Action<ConfigEntry<string>, string, string, int> _registerKeybind;
-
-    static SaS2ModOptionsApi()
-    {
-        try
-        {
-            // SaS2ModOptions.SaS2ModOptions is the plugin type; its RegisterConfig/RegisterKeybind
-            // are static. Resolve them by reflection so a missing assembly does not prevent load.
-            var modOptionsType = Type.GetType("SaS2ModOptions.SaS2ModOptions, amione.SaS2ModOptions");
-            if (modOptionsType == null) return;
-
-            var rc = modOptionsType.GetMethod("RegisterConfig",
-                new[] { typeof(ConfigEntryBase), typeof(string), typeof(string), typeof(int) });
-            var rk = modOptionsType.GetMethod("RegisterKeybind",
-                new[] { typeof(ConfigEntry<string>), typeof(string), typeof(string), typeof(int) });
-            if (rc == null || rk == null) return;
-
-            _registerConfig = (Action<ConfigEntryBase, string, string, int>)
-                Delegate.CreateDelegate(typeof(Action<ConfigEntryBase, string, string, int>), rc);
-            _registerKeybind = (Action<ConfigEntry<string>, string, string, int>)
-                Delegate.CreateDelegate(typeof(Action<ConfigEntry<string>, string, string, int>), rk);
-            _available = true;
-        }
-        catch
-        {
-            _available = false;
-        }
-    }
-
-    public static bool IsAvailable => _available;
-
-    public static void RegisterConfig(ConfigEntryBase entry, string modName, string displayName, int order)
-    {
-        if (_available) _registerConfig(entry, modName, displayName, order);
-    }
-
-    public static void RegisterKeybind(ConfigEntry<string> entry, string modName, string displayName, int order)
-    {
-        if (_available) _registerKeybind(entry, modName, displayName, order);
-    }
 }
