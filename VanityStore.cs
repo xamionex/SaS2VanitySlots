@@ -21,10 +21,10 @@ namespace SaS2VanitySlots;
 ///   - Always namespaced by the owning player's ID (Player.ID, 0 or 1), because playerSaveIdx is
 ///     only unique within one Player's PlayerSaveList. P1 and P2 each have their own save slot 0,
 ///     so keying by saveIdx alone collides between local coop players.
-///   - By default (PerCharacter mode) the key is "p{playerId}:{saveIdx}", so each player's each
-///     save/character has its own vanity set.
-///   - When the user toggles "Per Character" off in Mod Options, the key is "p{playerId}:_global",
-///     so each player has one shared set across their own saves, but P1 and P2 stay separate.
+///   - The in-game Vanity menu writes "p{playerId}:{saveIdx}", so each player's each
+///     save/character has its own vanity set. That set overrides the global set but never changes it.
+///   - The Main menu writes "p{playerId}:_global", so each player has one shared default set.
+///     Slots with no per-character override use the global value.
 ///
 /// Persistence:
 ///   Stored in the BepInEx config file as one string entry per slot. Each entry is a
@@ -58,7 +58,7 @@ internal static class VanityStore
     public static readonly int[] SlotType = { 0, 0, 0, 0, 1, 1, 2 };
     public static readonly int[] SlotSubType = { 0, 1, 3, 2, -1, -1, -1 };
 
-    private const string GlobalKey = "_global";
+    private const string GlobalSuffix = "_global";
 
     // Player ID prefix used in every per-player key, e.g. "p0:2" = player 1, save slot 2.
     private const string PlayerPrefix = "p";
@@ -75,7 +75,7 @@ internal static class VanityStore
 
     internal struct VanitySlotState
     {
-        public int LootIdx; // -1 = no override
+        public int LootIdx; // -1 = no override, -2 = explicit none
         public bool Naked;
     }
 
@@ -95,61 +95,90 @@ internal static class VanityStore
     }
 
     /// <summary>
-    /// Returns the active character key for a given player's saveIdx under the current mode.
-    /// Always namespaced by the player ID so P1 and P2 never collide (each Player has its own
-    /// PlayerSaveList with the same 0..5 save indices).
-    /// In PerCharacter mode the suffix is the saveIdx; in global mode it is "_global".
+    /// Returns the active character key for a given player's saveIdx.
+    /// Always namespaced by the player ID so P1 and P2 never collide (each Player has its own PlayerSaveList with the same 0..5 save indices).
+    /// A negative saveIdx uses "_global", which is the Main menu set.
     /// </summary>
-    public static string CharKey(int playerId, int saveIdx, bool perCharacter)
+    public static string CharKey(int playerId, int saveIdx)
     {
-        var suffix = perCharacter ? saveIdx.ToString() : GlobalKey;
+        // The Main menu has no loaded character, so saveIdx is negative there. That view edits
+        // the global set instead of a character that does not exist yet.
+        var suffix = saveIdx >= 0 ? saveIdx.ToString() : GlobalSuffix;
         return PlayerPrefix + playerId + ":" + suffix;
     }
 
-    public static int GetVanityLootIdx(int slot, int playerId, int saveIdx, bool perCharacter)
+    private static string GlobalKeyFor(int playerId)
     {
-        var s = GetState(slot, playerId, saveIdx, perCharacter);
+        return PlayerPrefix + playerId + ":" + GlobalSuffix;
+    }
+
+    public static int GetVanityLootIdx(int slot, int playerId, int saveIdx)
+    {
+        var s = GetState(slot, playerId, saveIdx);
         return s.LootIdx;
     }
 
-    public static bool IsNaked(int slot, int playerId, int saveIdx, bool perCharacter)
+    public static bool IsNaked(int slot, int playerId, int saveIdx)
     {
-        var s = GetState(slot, playerId, saveIdx, perCharacter);
+        var s = GetState(slot, playerId, saveIdx);
         return s.Naked;
     }
 
-    public static void SetVanityLootIdx(int slot, int playerId, int saveIdx, bool perCharacter, int lootIdx)
+    public static void SetVanityLootIdx(int slot, int playerId, int saveIdx, int lootIdx)
     {
         var map = GetOrInitSlot(slot);
-        var key = CharKey(playerId, saveIdx, perCharacter);
-        map[key] = new VanitySlotState { LootIdx = lootIdx, Naked = map.ContainsKey(key) && map[key].Naked };
+        var key = CharKey(playerId, saveIdx);
+        map[key] = new VanitySlotState { LootIdx = lootIdx, Naked = false };
+        Log($"Set slot {slot} player {playerId} save {saveIdx} key {key} value {lootIdx}");
         SaveSlot(slot);
     }
 
-    public static void ToggleNaked(int slot, int playerId, int saveIdx, bool perCharacter)
+    public static void ToggleNaked(int slot, int playerId, int saveIdx)
     {
         var map = GetOrInitSlot(slot);
-        var key = CharKey(playerId, saveIdx, perCharacter);
-        VanitySlotState cur;
-        if (!map.TryGetValue(key, out cur)) cur = new VanitySlotState { LootIdx = -1 };
-        map[key] = new VanitySlotState { LootIdx = cur.LootIdx, Naked = !cur.Naked };
+        var key = CharKey(playerId, saveIdx);
+        var current = GetState(slot, playerId, saveIdx);
+        bool naked = !current.Naked;
+        // When naked is turned off, keep a real item, or store explicit none so a global naked entry does not immediately apply again.
+        int lootIdx = naked ? current.LootIdx : current.LootIdx >= 0 ? current.LootIdx : -2;
+        map[key] = new VanitySlotState { LootIdx = lootIdx, Naked = naked };
+        Log($"Toggle naked slot {slot} player {playerId} save {saveIdx} key {key} naked {naked}");
         SaveSlot(slot);
     }
 
-    public static void ClearSlot(int slot, int playerId, int saveIdx, bool perCharacter)
+    public static void ClearSlot(int slot, int playerId, int saveIdx)
     {
         var map = GetOrInitSlot(slot);
-        var key = CharKey(playerId, saveIdx, perCharacter);
-        map[key] = new VanitySlotState { LootIdx = -1, Naked = false };
+        var key = CharKey(playerId, saveIdx);
+        if (key == GlobalKeyFor(playerId))
+            map[key] = new VanitySlotState { LootIdx = -1, Naked = false };
+        else
+            map.Remove(key);
+        Log($"Clear slot {slot} player {playerId} save {saveIdx} key {key}");
         SaveSlot(slot);
     }
 
-    private static VanitySlotState GetState(int slot, int playerId, int saveIdx, bool perCharacter)
+    internal static bool IsGlobalValue(int slot, int playerId, int saveIdx)
     {
         var map = GetOrInitSlot(slot);
-        var key = CharKey(playerId, saveIdx, perCharacter);
+        var key = CharKey(playerId, saveIdx);
+        var globalKey = GlobalKeyFor(playerId);
+        return key != globalKey && !map.ContainsKey(key);
+    }
+
+    private static VanitySlotState GetState(int slot, int playerId, int saveIdx)
+    {
+        var map = GetOrInitSlot(slot);
+        var key = CharKey(playerId, saveIdx);
         VanitySlotState s;
-        return map.TryGetValue(key, out s) ? s : new VanitySlotState { LootIdx = -1 };
+        if (map.TryGetValue(key, out s))
+            return s;
+
+        var globalKey = GlobalKeyFor(playerId);
+        if (key != globalKey && map.TryGetValue(globalKey, out s))
+            return s;
+
+        return new VanitySlotState { LootIdx = -1 };
     }
 
     private static Dictionary<string, VanitySlotState> GetOrInitSlot(int slot)
@@ -191,6 +220,8 @@ internal static class VanityStore
                 // "_global"). Treat those as belonging to player 0 (P1) so existing configs keep
                 // working without losing the user's saved vanity.
                 if (key.IndexOf(':') < 0) key = PlayerPrefix + 0 + ":" + key;
+                // Discard the old buggy shared key (the active character used to resolve to -1).
+                if (key.EndsWith(":-1")) continue;
                 map[key] = new VanitySlotState { LootIdx = li, Naked = n };
             }
         }
@@ -217,6 +248,12 @@ internal static class VanityStore
         _slotEntries[i].Value = raw;
         _lastRaw[i] = raw;
         _slotEntries[i].ConfigFile.Save();
+        Log($"Slot {slot} saved: {raw}");
+    }
+
+    private static void Log(string message)
+    {
+        SaS2VanitySlotsPlugin.Instance?.Log.LogInfo("[Vanity] " + message);
     }
 
     private static int IndexOf(int slot)

@@ -84,6 +84,10 @@ public class LevelVanity : LevelBase
         _scrollOffset = 0f;
         _nakedHeldLastFrame = false; // clear edge-detection state from a prior menu session
         base.Activate();
+        SaS2VanitySlotsPlugin.Instance?.Log.LogInfo(
+            $"[Vanity] Menu opened player {PlayerId} return {_returnScreen} " +
+            $"activeDataIdx {(player != null && player.playerSaveList != null ? player.playerSaveList.activeDataIdx : -1)} " +
+            $"saveIdx {SaveIdx}");
     }
 
     // -- helpers --
@@ -98,9 +102,14 @@ public class LevelVanity : LevelBase
     {
         get
         {
-            var c = (ProjectMage.character.Character)
-                AccessTools.Method(typeof(Player), "GetCharacter")?.Invoke(player, null);
-            return c != null ? c.playerSaveIdx : -1;
+            // The Main menu has no loaded character. It edits the global set, while the in-game menu edits the per-character set.
+            if (_returnScreen == 25) return -1;
+
+            // The active gameplay character has playerSaveIdx == -1. The active save slot lives
+            // on the Player, and it changes when a different character is loaded.
+            return player != null && player.playerSaveList != null
+                ? player.playerSaveList.activeDataIdx
+                : -1;
         }
     }
 
@@ -134,9 +143,22 @@ public class LevelVanity : LevelBase
         return true;
     }
 
+    private bool CanEdit => _returnScreen == 25 || SaveIdx >= 0;
+
     public override void Update(Character character, float frameTime)
     {
         if (!CanInput()) return;
+
+        if (!CanEdit)
+        {
+            if (player.keys.keyCancel || player.keys.keyAccept)
+            {
+                PlayCancel();
+                Deactivate();
+                player.menu.GetLevelByScreen(_returnScreen).Activate();
+            }
+            return;
+        }
 
         if (HandleMouseInput()) return;
 
@@ -160,7 +182,6 @@ public class LevelVanity : LevelBase
         }
 
         var slot = CurrentSlot;
-        var perChar = SaS2VanitySlotsPlugin.PerCharacter;
 
         // Open the item picker for this slot.
         if (player.keys.keyAccept)
@@ -170,7 +191,7 @@ public class LevelVanity : LevelBase
             _selectedItemIndex = 0;
             _scrollOffset = 0f;
             // Pre-select the current vanity item if it is in the list.
-            var cur = VanityStore.GetVanityLootIdx(slot, PlayerId, SaveIdx, perChar);
+            var cur = VanityStore.GetVanityLootIdx(slot, PlayerId, SaveIdx);
             if (cur >= 0 && _candidateList != null)
             {
                 var idx = _candidateList.IndexOf(cur);
@@ -187,7 +208,7 @@ public class LevelVanity : LevelBase
             // Edge-detect: only fire on the frame the keybind transitions to held.
             if (!_nakedHeldLastFrame)
             {
-                VanityStore.ToggleNaked(slot, PlayerId, SaveIdx, perChar);
+                VanityStore.ToggleNaked(slot, PlayerId, SaveIdx);
                 PlaySelect();
             }
             _nakedHeldLastFrame = true;
@@ -198,7 +219,7 @@ public class LevelVanity : LevelBase
         // Clear slot (reset to no override, not naked).
         if (player.keys.keyXOption)
         {
-            VanityStore.ClearSlot(slot, PlayerId, SaveIdx, perChar);
+            VanityStore.ClearSlot(slot, PlayerId, SaveIdx);
             PlaySelect();
             return;
         }
@@ -243,7 +264,7 @@ public class LevelVanity : LevelBase
         if (player.keys.keyAccept)
         {
             var lootIdx = _candidateList[_selectedItemIndex];
-            VanityStore.SetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter, lootIdx);
+            VanityStore.SetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx, lootIdx);
             PlayAccept();
             ReturnToSlotList();
             return;
@@ -252,7 +273,7 @@ public class LevelVanity : LevelBase
         // X-option in the picker clears the vanity override for this slot.
         if (player.keys.keyXOption)
         {
-            VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter);
+            VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx);
             PlaySelect();
             ReturnToSlotList();
         }
@@ -340,14 +361,14 @@ public class LevelVanity : LevelBase
                 if (hit.Index != _selectedItemIndex) _selectedItemIndex = hit.Index;
                 if (leftClick)
                 {
-                    VanityStore.SetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter,
+                    VanityStore.SetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx,
                         _candidateList[_selectedItemIndex]);
                     PlayAccept();
                     ReturnToSlotList();
                 }
                 else
                 {
-                    VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter);
+                    VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx);
                     PlaySelect();
                     ReturnToSlotList();
                 }
@@ -362,7 +383,7 @@ public class LevelVanity : LevelBase
                 _mode = Mode.ItemPicker;
                 _selectedItemIndex = 0;
                 _scrollOffset = 0f;
-                var cur = VanityStore.GetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter);
+                var cur = VanityStore.GetVanityLootIdx(CurrentSlot, PlayerId, SaveIdx);
                 if (cur >= 0 && _candidateList != null)
                 {
                     var idx = _candidateList.IndexOf(cur);
@@ -372,7 +393,7 @@ public class LevelVanity : LevelBase
             }
             else
             {
-                VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx, SaS2VanitySlotsPlugin.PerCharacter);
+                VanityStore.ClearSlot(CurrentSlot, PlayerId, SaveIdx);
                 PlaySelect();
             }
             return true;
@@ -414,7 +435,11 @@ public class LevelVanity : LevelBase
         UIRender.DrawRect(new Rectangle((int)boxX, (int)boxY, (int)boxWidth, (int)boxHeight),
             0.85f, 0, 1f, 1f, UIRender.interfaceTex);
 
-        var title = _mode == Mode.ItemPicker ? "Vanity - Pick Item" : "Vanity";
+        var title = !CanEdit
+            ? "Vanity - No Character"
+            : _returnScreen == 25
+                ? "Vanity - Global"
+                : _mode == Mode.ItemPicker ? "Vanity - Pick Item" : "Vanity - Character";
         Text.DrawText(new StringBuilder(title),
             new Vector2(boxX + boxWidth / 2f, boxY + 30f * scale), Color.Yellow, 0.85f * scale, 1);
 
@@ -447,7 +472,6 @@ public class LevelVanity : LevelBase
     private void DrawSlotList(float x, float currentY, float listY, float listWidth, float listVisibleHeight,
         float scale)
     {
-        var perChar = SaS2VanitySlotsPlugin.PerCharacter;
         var playerId = PlayerId;
         var saveIdx = SaveIdx;
         var itemHeight = ItemHeight * scale;
@@ -476,7 +500,7 @@ public class LevelVanity : LevelBase
                 Text.DrawText(new StringBuilder(VanityStore.SlotNames[i]),
                     new Vector2(x + 10f * scale, textY), textColor, 0.7f * scale, 0);
 
-                var valStr = FormatSlotValue(slot, playerId, saveIdx, perChar);
+                var valStr = FormatSlotValue(slot, playerId, saveIdx);
                 Text.DrawText(new StringBuilder(valStr),
                     new Vector2(x + listWidth - ValueWidth * scale, textY), textColor, 0.7f * scale, 0);
             }
@@ -533,14 +557,19 @@ public class LevelVanity : LevelBase
         }
     }
 
-    private string FormatSlotValue(int slot, int playerId, int saveIdx, bool perChar)
+    private string FormatSlotValue(int slot, int playerId, int saveIdx)
     {
-        if (VanityStore.IsNaked(slot, playerId, saveIdx, perChar)) return "[Naked]";
-        var li = VanityStore.GetVanityLootIdx(slot, playerId, saveIdx, perChar);
+        bool global = _returnScreen != 25 && VanityStore.IsGlobalValue(slot, playerId, saveIdx);
+        if (VanityStore.IsNaked(slot, playerId, saveIdx))
+            return global ? "[Naked] (global)" : "[Naked]";
+
+        var li = VanityStore.GetVanityLootIdx(slot, playerId, saveIdx);
+        if (li == -2) return "Default";
         if (li < 0 || li >= LootCatalog.lootDef.Count) return "Default";
+
         var lDef = LootCatalog.lootDef[li];
         var name = lDef.title.Length > 0 ? lDef.title[Game1.language] : lDef.name;
-        return name;
+        return global ? name + " (global)" : name;
     }
 
     private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float scale)
@@ -553,7 +582,7 @@ public class LevelVanity : LevelBase
         if (_mode == Mode.ItemPicker)
         {
             top.Append($"\u02ef{action}\u02f0 Pick  |  \u02ef[ll]/[lr]\u02f0 Change  |  ");
-            top.Append(useKeyboard ? "\u02efBksp\u02f0 Clear" : "\u02ef[x]\u02f0 Clear");
+            top.Append(useKeyboard ? "\u02efBksp\u02f0 Reset" : "\u02ef[x]\u02f0 Reset");
         }
         else
         {
@@ -562,7 +591,7 @@ public class LevelVanity : LevelBase
                 ? SaS2VanitySlotsPlugin.NakedKeybind.DisplayString()
                 : "N";
             top.Append($"\u02ef{nakedKb}\u02f0 Naked  |  ");
-            top.Append(useKeyboard ? "\u02efBksp\u02f0 Clear" : "\u02ef[x]\u02f0 Clear");
+            top.Append(useKeyboard ? "\u02efBksp\u02f0 Reset" : "\u02ef[x]\u02f0 Reset");
         }
         Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
 

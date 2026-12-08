@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using Cartographer.TextureSheet;
 using HarmonyLib;
@@ -21,17 +22,19 @@ namespace SaS2VanitySlots;
 /// replaced at this layer, while <c>PlayerEquipment.equippedItem[]</c>/<c>invItem[]</c> (and thus
 /// all stats, weight, requirements, animations) are left untouched.
 ///
-/// Local-only: the patch keys off the owning <c>Player.ID</c> plus
-/// <c>character.playerSaveIdx</c>, since each Player has its own PlayerSaveList and the save index
-/// alone is ambiguous across local coop players. Remote/ coop players are drawn from their own
-/// (real) equipment, so vanity is only seen by the local player. Syncing vanity to other players
-/// would require network packets and is intentionally out of scope for v1.
+/// Local-only: the patch keys off the owning <c>Player.ID</c> plus the active save slot
+/// (<c>Player.playerSaveList.activeDataIdx</c> for the gameplay character and
+/// <c>character.playerSaveIdx</c> for save previews), since each Player has its own PlayerSaveList
+/// and the save index alone is ambiguous across local coop players. Remote/ coop players are drawn
+/// from their own (real) equipment, so vanity is only seen by the local player. Syncing vanity to
+/// other players would require network packets and is intentionally out of scope for v1.
 /// </summary>
 [HarmonyPatch]
 public static class VanityPatch
 {
     private static FieldInfo _charTextureCharacterField;
     private static FieldInfo _charTextureCharDrawField;
+    private static readonly HashSet<string> LoggedKeys = new HashSet<string>();
 
     private static bool Prepare()
     {
@@ -59,7 +62,17 @@ public static class VanityPatch
         var resolved = ResolveSlotCode(__instance, equipment, p);
         if (resolved < 0) return true; // not a vanity-managed slot (e.g. cosmetic >= 100)
 
-        return TrySubstitute(__instance, resolved, p, ref __result);
+        // The active gameplay character has playerSaveIdx == -1. The active save slot lives on
+        // the Player. Preview characters keep their own playerSaveIdx.
+        Character character = GetCharacter(__instance);
+        Character active = p.charIdx >= 0 && CharMgr.character != null && p.charIdx < CharMgr.character.Length
+            ? CharMgr.character[p.charIdx]
+            : null;
+        int saveIdx = character != null && character == active
+            ? (p.playerSaveList != null ? p.playerSaveList.activeDataIdx : -1)
+            : character != null ? character.playerSaveIdx : -1;
+
+        return TrySubstitute(__instance, resolved, p, saveIdx, ref __result);
     }
 
     /// <summary>
@@ -89,7 +102,7 @@ public static class VanityPatch
         var activeIdx = p.playerSaveList != null ? p.playerSaveList.activeDataIdx : -1;
         if (saveIdx != activeIdx) return true;
 
-        return TrySubstitute(__instance, equipment, p, ref __result);
+        return TrySubstitute(__instance, equipment, p, saveIdx, ref __result);
     }
 
     /// <summary>
@@ -126,24 +139,26 @@ public static class VanityPatch
     /// Shared substitution: naked -> null, vanity lootIdx -> its texture, else fall through.
     /// Returns true to let vanilla run; false (with __result set) to skip the original.
     /// </summary>
-    private static bool TrySubstitute(CharTexture instance, int equipment, Player p, ref XTexture __result)
+    private static bool TrySubstitute(CharTexture instance, int equipment, Player p, int saveIdx,
+        ref XTexture __result)
     {
-        var character = GetCharacter(instance);
-        var saveIdx = character != null ? character.playerSaveIdx : -1;
         // p is the character's owning Player (passed in by GetEquipmentXTexture / the
         // GetPlayerSaveEquipmentXTexture caller chain), so p.ID is the per-player discriminator
-        // (0 = P1, 1 = P2). playerSaveIdx alone is ambiguous: each Player has its own save list.
+        // (0 = P1, 1 = P2). The save index is supplied by the caller because the active character
+        // and the preview characters store it in different places.
         var playerId = p != null ? p.ID : 0;
-        var perCharacter = SaS2VanitySlotsPlugin.PerCharacter;
+
+        if (p != null && LoggedKeys.Add(playerId + ":" + saveIdx))
+            SaS2VanitySlotsPlugin.Instance?.Log.LogInfo($"[Vanity] Draw key p{playerId}:{saveIdx}");
 
         // Naked slot: hide the visual entirely (same as hideHelm returning null for the helm).
-        if (VanityStore.IsNaked(equipment, playerId, saveIdx, perCharacter))
+        if (VanityStore.IsNaked(equipment, playerId, saveIdx))
         {
             __result = null;
             return false;
         }
 
-        var vanityLootIdx = VanityStore.GetVanityLootIdx(equipment, playerId, saveIdx, perCharacter);
+        var vanityLootIdx = VanityStore.GetVanityLootIdx(equipment, playerId, saveIdx);
         if (vanityLootIdx < 0 || vanityLootIdx >= LootCatalog.lootDef.Count) return true;
 
         var lDef = LootCatalog.lootDef[vanityLootIdx];

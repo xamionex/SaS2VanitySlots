@@ -19,7 +19,6 @@ public class SaS2VanitySlotsPlugin : BasePlugin
 
     // Config entries
     private static ConfigEntry<bool> _showAllItemsEntry;
-    private static ConfigEntry<bool> _perCharacterEntry;
     private static ConfigEntry<string> _nakedKeybindEntry;
     private static ConfigEntry<bool> _wrapDownEntry;
     private static ConfigEntry<bool> _wrapUpEntry;
@@ -31,14 +30,6 @@ public class SaS2VanitySlotsPlugin : BasePlugin
         Instance = this;
 
         // -- config + Mod Options registration --
-        // Per Character: when true (default) each character/save gets its own vanity set, keyed
-        // by the save index. When false, a single global set is shared across all characters.
-        _perCharacterEntry = Config.Bind(
-            "Vanity - General", "PerCharacter", true,
-            new ConfigDescription(
-                "Store vanity overrides per character (each save has its own set). " +
-                "Turn off to use one shared set across all characters."));
-
         // Show All Items: when true the vanity picker lists every item of the matching type;
         // when false (default) only items the player has discovered (owns or can craft) appear.
         // Toggling it off restores discovered-only filtering without persisting any discovery.
@@ -102,7 +93,6 @@ public class SaS2VanitySlotsPlugin : BasePlugin
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void TryRegisterModOptions()
     {
-        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_perCharacterEntry, "Vanity Slots", "Per Character", 0);
         SaS2ModOptions.SaS2ModOptions.RegisterConfig(_showAllItemsEntry, "Vanity Slots", "Show All Items", 1);
         SaS2ModOptions.SaS2ModOptions.RegisterKeybind(_nakedKeybindEntry, "Vanity Slots", "Naked Toggle", 2);
         SaS2ModOptions.SaS2ModOptions.RegisterConfig(_wrapDownEntry, "Vanity Slots", "Wrap Around When Going Down", 3);
@@ -112,9 +102,6 @@ public class SaS2VanitySlotsPlugin : BasePlugin
 
     /// Live-read of the ShowAllItems toggle (consumed by VanityStore when building picker lists).
     internal static bool ShowAllItems => _showAllItemsEntry != null && _showAllItemsEntry.Value;
-
-    /// Live-read of the Per Character toggle. When true, vanity is keyed by save index.
-    internal static bool PerCharacter => _perCharacterEntry == null || _perCharacterEntry.Value;
 
     /// Live-read of the Wrap Down toggle. When true the selection wraps from the last row to the first.
     internal static bool WrapDown => _wrapDownEntry == null || _wrapDownEntry.Value;
