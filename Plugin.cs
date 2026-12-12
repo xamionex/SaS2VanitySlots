@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Runtime.CompilerServices;
+using System.Timers;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.NET.Common;
@@ -16,6 +18,8 @@ public class SaS2VanitySlotsPlugin : BasePlugin
     internal static SaS2VanitySlotsPlugin Instance;
 
     private Harmony _harmony;
+    private FileSystemWatcher _configWatcher;
+    private Timer _debounceTimer;
 
     // Config entries
     private static ConfigEntry<bool> _showAllItemsEntry;
@@ -66,6 +70,7 @@ public class SaS2VanitySlotsPlugin : BasePlugin
             new ConfigDescription("Scales the Vanity menu. 1.0 = default size (usable range 0.5 - 2.0)."));
 
         VanityStore.Init(Config);
+        StartConfigWatcher();
 
         // Register with SaS2ModOptions so they appear in the in-game Mod Options menu.
         var modOptionsType = Type.GetType("SaS2ModOptions.SaS2ModOptions, amione.SaS2ModOptions");
@@ -84,8 +89,60 @@ public class SaS2VanitySlotsPlugin : BasePlugin
         Log.LogInfo($"{PluginInfo.PluginName} v{PluginInfo.PluginVersion} loaded.");
     }
 
+    private void StartConfigWatcher()
+    {
+        var configDirectory = Path.GetDirectoryName(Config.ConfigFilePath);
+        var configFileName = Path.GetFileName(Config.ConfigFilePath);
+        if (string.IsNullOrEmpty(configDirectory) || string.IsNullOrEmpty(configFileName))
+            return;
+
+        _configWatcher = new FileSystemWatcher(configDirectory, configFileName)
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size,
+            EnableRaisingEvents = true
+        };
+        _configWatcher.Changed += OnConfigFileChanged;
+
+        _debounceTimer = new Timer(1000.0) { AutoReset = false };
+        _debounceTimer.Elapsed += OnConfigReload;
+    }
+
+    private void OnConfigFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (_debounceTimer == null)
+            return;
+
+        _debounceTimer.Stop();
+        _debounceTimer.Start();
+    }
+
+    private void OnConfigReload(object sender, ElapsedEventArgs e)
+    {
+        try
+        {
+            Config.Reload();
+            Log.LogInfo("Configuration reloaded.");
+        }
+        catch (Exception ex)
+        {
+            Log.LogError("Configuration reload failed: " + ex);
+        }
+    }
+
     public override bool Unload()
     {
+        if (_configWatcher != null)
+        {
+            _configWatcher.Dispose();
+            _configWatcher = null;
+        }
+
+        if (_debounceTimer != null)
+        {
+            _debounceTimer.Dispose();
+            _debounceTimer = null;
+        }
+
         _harmony?.UnpatchSelf();
         return base.Unload();
     }

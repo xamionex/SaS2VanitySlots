@@ -5,7 +5,7 @@
         <AssemblyName>amione.SaS2VanitySlots</AssemblyName>
         <Product>SaS2VanitySlots</Product>
         <ProductDescription>Vanity equipment slots - change the visible look of your gear without affecting stats</ProductDescription>
-        <Version>1.0.5</Version>
+        <Version>1.1.0</Version>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <LangVersion>latest</LangVersion>
         <RestoreAdditionalProjectSources>
@@ -48,10 +48,20 @@
     </Target>
 
     <Target Name="ZipProjectDirectory" AfterTargets="Build">
-        <Exec Command="cd $(RootNamespace)/plugins &amp;&amp; rm -f ../../$(RootNamespace).zip &amp;&amp; zip ../../$(RootNamespace).zip $(AssemblyName).dll"
+        <PropertyGroup>
+            <PackageStage>$(ProjectDir)obj/package</PackageStage>
+            <PackagePluginDir>$(PackageStage)/BepInEx/plugins/$(RootNamespace)</PackagePluginDir>
+            <PackagePluginSource>$(ProjectDir)$(RootNamespace)/plugins/$(AssemblyName).dll</PackagePluginSource>
+            <PackageZip>$(ProjectDir)$(RootNamespace).zip</PackageZip>
+        </PropertyGroup>
+        <RemoveDir Directories="$(PackageStage)"/>
+        <MakeDir Directories="$(PackagePluginDir)"/>
+        <Copy SourceFiles="$(PackagePluginSource)" DestinationFolder="$(PackagePluginDir)"/>
+        <Exec Command="cd &quot;$(PackageStage)&quot; &amp;&amp; rm -f &quot;$(PackageZip)&quot; &amp;&amp; zip -qr &quot;$(PackageZip)&quot; BepInEx"
               Condition="'$(OS)' == 'Unix'"/>
-        <Exec Command="powershell -Command &quot;Remove-Item -Force '$(ProjectDir)$(RootNamespace).zip' -ErrorAction SilentlyContinue; Compress-Archive -Path '$(ProjectDir)$(RootNamespace)\plugins\$(AssemblyName).dll' -DestinationPath '$(ProjectDir)$(RootNamespace).zip'&quot;"
+        <Exec Command="powershell -NoProfile -Command &quot;Remove-Item -Force '$(PackageZip)' -ErrorAction SilentlyContinue; Compress-Archive -Path '$(PackageStage)\BepInEx' -DestinationPath '$(PackageZip)' -Force&quot;"
               Condition="'$(OS)' == 'Windows_NT'"/>
+        <RemoveDir Directories="$(PackageStage)"/>
     </Target>
 
     <Target Name="PostBuildCopyToGameFolder" AfterTargets="Build">
