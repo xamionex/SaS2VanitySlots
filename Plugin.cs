@@ -26,7 +26,8 @@ public class SaS2VanitySlotsPlugin : BasePlugin
     private static ConfigEntry<string> _nakedKeybindEntry;
     private static ConfigEntry<bool> _wrapDownEntry;
     private static ConfigEntry<bool> _wrapUpEntry;
-    private static ConfigEntry<float> _menuScaleEntry;
+    private static ConfigEntry<float> _menuWidthEntry;
+    private static ConfigEntry<float> _menuHeightEntry;
     internal static Keybind NakedKeybind;
 
     public override void Load()
@@ -64,10 +65,12 @@ public class SaS2VanitySlotsPlugin : BasePlugin
                 "When on, pressing up on the first option wraps around to the bottom of the menu. " +
                 "Applies to both the slot list and the item picker."));
 
-        // Menu scale: shrinks or grows the whole panel. Clamped to 0.5 - 2.0 where it is read.
-        _menuScaleEntry = Config.Bind(
-            "Vanity - General", "MenuScale", 1.0f,
-            new ConfigDescription("Scales the Vanity menu. 1.0 = default size (usable range 0.5 - 2.0)."));
+        _menuWidthEntry = Config.Bind("Vanity - General", "MenuWidth", 1.0f,
+            new ConfigDescription("Width of the Vanity menu, from 0.5 to 2. 1 is the default width.",
+                new AcceptableValueRange<float>(LevelVanity.MinMenuSize, LevelVanity.MaxMenuWidth)));
+        _menuHeightEntry = Config.Bind("Vanity - General", "MenuHeight", 1.0f,
+            new ConfigDescription("Height of the Vanity menu, from 0.5 to 1.2. 1 is the default height.",
+                new AcceptableValueRange<float>(LevelVanity.MinMenuSize, LevelVanity.MaxMenuHeight)));
 
         VanityStore.Init(Config);
         StartConfigWatcher();
@@ -154,7 +157,8 @@ public class SaS2VanitySlotsPlugin : BasePlugin
         SaS2ModOptions.SaS2ModOptions.RegisterKeybind(_nakedKeybindEntry, "Vanity Slots", "Naked Toggle", 2);
         SaS2ModOptions.SaS2ModOptions.RegisterConfig(_wrapDownEntry, "Vanity Slots", "Wrap Around When Going Down", 3);
         SaS2ModOptions.SaS2ModOptions.RegisterConfig(_wrapUpEntry, "Vanity Slots", "Wrap Around When Going Up", 4);
-        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_menuScaleEntry, "Vanity Slots", "Menu Scale", 5);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_menuWidthEntry, "Vanity Slots", "Menu Width", 5);
+        SaS2ModOptions.SaS2ModOptions.RegisterConfig(_menuHeightEntry, "Vanity Slots", "Menu Height", 6);
     }
 
     /// Live-read of the ShowAllItems toggle (consumed by VanityStore when building picker lists).
@@ -166,6 +170,7 @@ public class SaS2VanitySlotsPlugin : BasePlugin
     /// Live-read of the Wrap Up toggle. When true the selection wraps from the first row to the last.
     internal static bool WrapUp => _wrapUpEntry == null || _wrapUpEntry.Value;
 
-    /// Live-read of the menu scale. Clamped to 0.5 - 2.0 where it is used.
-    internal static float MenuScale => _menuScaleEntry != null ? _menuScaleEntry.Value : 1f;
+    /// Live-read of the menu size. Only the box changes, the text keeps its size.
+    internal static float MenuWidth => _menuWidthEntry != null ? _menuWidthEntry.Value : 1f;
+    internal static float MenuHeight => _menuHeightEntry != null ? _menuHeightEntry.Value : 1f;
 }

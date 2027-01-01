@@ -41,6 +41,18 @@ public class LevelVanity : LevelBase
     private const float OldBoxHeightFactor = 0.7f;
     private const float TipsOffsetY = 25f;
 
+    // Box placement, the height is a fraction of the screen height at menu height 1
+    private const float BoxHeightFactor = 0.9f;
+    private const float BoxOffsetY = 45f; // moves the box down so it covers the tips
+    private const float ScreenMargin = 8f; // space kept between the box and the top and bottom screen edges
+    private const int MinVisibleRows = 3; // small menu heights are raised until this many rows fit
+    private const float MaxValueWidthFactor = 0.42f; // limits the value column to this part of a row
+
+    // Limits of the Menu Width and Menu Height options
+    internal const float MinMenuSize = 0.5f;
+    internal const float MaxMenuWidth = 2f;
+    internal const float MaxMenuHeight = 1.2f; // fills the screen
+
     private readonly int _returnScreen;
     private Mode _mode = Mode.SlotList;
 
@@ -122,6 +134,7 @@ public class LevelVanity : LevelBase
     }
 
     private static int Clamp(int value, int min, int max) => Math.Max(min, Math.Min(max, value));
+    private static float Clamp(float value, float min, float max) => Math.Max(min, Math.Min(max, value));
 
     // Moves the selection one row up or down. At either end the move only happens when the matching
     // Wrap Up / Wrap Down setting is on; otherwise the selection stays put.
@@ -415,24 +428,61 @@ public class LevelVanity : LevelBase
 
     // -- draw --
 
+    /// Vertical placement of the box and the control tips, kept inside the screen.
+    /// <paramref name="height"/> is the Menu Height option, <paramref name="scale"/> the text scale.
+    private static void GetVerticalLayout(float vpHeight, float height, float scale, out float top, out float bottom,
+        out float tipsY)
+    {
+        var halfHeight = vpHeight * BoxHeightFactor * height / 2f;
+        var maxBottom = vpHeight - ScreenMargin * scale;
+        top = Math.Max(ScreenMargin * scale, vpHeight / 2f - halfHeight + BoxOffsetY * scale);
+        bottom = Math.Min(maxBottom, vpHeight / 2f + halfHeight + BoxOffsetY * scale);
+
+        // The space below the tips is the same for every height.
+        var defaultBottom = Math.Min(maxBottom, vpHeight * (1f + BoxHeightFactor) / 2f + BoxOffsetY * scale);
+        var defaultTipsY = vpHeight * (1f + OldBoxHeightFactor) / 2f + TipsOffsetY * scale;
+        tipsY = bottom - (defaultBottom - defaultTipsY);
+    }
+
+    // A partly scrolled row can hang below the list by up to one row, so that much is kept free on top of the bottom margin.
+    private static float GetListHeight(float tipsY, float listY, float scale) =>
+        Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - listY);
+
+    /// Smallest menu height from the requested one that leaves room for a few rows.
+    private static float FitHeight(float requested, float vpHeight, float scale)
+    {
+        var height = requested;
+        while (height < MaxMenuHeight)
+        {
+            GetVerticalLayout(vpHeight, height, scale, out var top, out _, out var tipsY);
+            var listY = top + TopMargin * scale;
+            if (GetListHeight(tipsY, listY, scale) >= MinVisibleRows * ItemHeight * scale) break;
+            height = Math.Min(MaxMenuHeight, height + 0.01f);
+        }
+
+        return height;
+    }
+
     public override void Draw()
     {
         base.Draw();
         var vp = Game1.Instance.GraphicsDevice.Viewport;
-        // Clamped here so a hand-edited config value cannot make the layout unusable.
-        var scale = Math.Max(0.5f, Math.Min(2f, SaS2VanitySlotsPlugin.MenuScale));
+        // Text and spacing grow with the screen above 1080p, the width and height options only change the box.
+        var scale = Math.Max(1f, vp.Height / 1080f);
         _currentScale = scale;
-        var boxWidth = vp.Width * 0.5f * scale;
-        var boxHeight = vp.Height * 0.9f * scale;
+        var boxWidth = vp.Width * 0.5f * Clamp(SaS2VanitySlotsPlugin.MenuWidth, MinMenuSize, MaxMenuWidth);
+        var height = FitHeight(Clamp(SaS2VanitySlotsPlugin.MenuHeight, MinMenuSize, MaxMenuHeight), vp.Height, scale);
+        GetVerticalLayout(vp.Height, height, scale, out var boxY, out var boxBottom, out var tipsY);
 
-        var margin = boxWidth * 0.025f;
+        // Above width 1 the second player's box grows to the left instead of running off the right edge.
+        // Wide boxes keep the margin of the default width, so the names stay on the screen.
+        var margin = Math.Min(boxWidth, vp.Width * 0.5f) * 0.025f;
         var isMainPlayer = player.ID == GameSessionMgr.gameSession.mainPlayerIdx;
-        var boxX = isMainPlayer ? 0f - margin : vp.Width * 0.5f + margin;
-        const float boxYOffset = 30f; // To cover the tips
-        var boxY = (vp.Height - boxHeight) / 2f;
-        boxY += boxYOffset * 1.5f; // For full tips coverage
+        var boxX = isMainPlayer
+            ? 0f - margin
+            : Math.Min(vp.Width * 0.5f + margin, vp.Width + margin - boxWidth);
 
-        UIRender.DrawRect(new Rectangle((int)boxX, (int)boxY, (int)boxWidth, (int)boxHeight),
+        UIRender.DrawRect(new Rectangle((int)boxX, (int)boxY, (int)boxWidth, (int)(boxBottom - boxY)),
             0.85f, 0, 1f, 1f, UIRender.interfaceTex);
 
         var title = !CanEdit
@@ -440,17 +490,14 @@ public class LevelVanity : LevelBase
             : _returnScreen == 25
                 ? "Vanity - Global"
                 : _mode == Mode.ItemPicker ? "Vanity - Pick Item" : "Vanity - Character";
-        Text.DrawText(new StringBuilder(title),
-            new Vector2(boxX + boxWidth / 2f, boxY + 30f * scale), Color.Yellow, 0.85f * scale, 1);
-
-        // Where the tips start.
-        var tipsY = vp.Height * (1f + OldBoxHeightFactor * scale) * 0.5f + TipsOffsetY * scale;
+        DrawFittedText(new StringBuilder(title),
+            new Vector2(boxX + boxWidth / 2f, boxY + 30f * scale), Color.Yellow, 0.85f * scale, 1,
+            boxWidth - 40f * scale);
 
         var listX = boxX + 40f * scale;
         var listY = boxY + TopMargin * scale;
         var listWidth = boxWidth - 80f * scale;
-        // A partly scrolled row can hang below the visible height by up to one item height, so that much is reserved on top of the bottom margin to keep every row clear of the tips.
-        var listVisibleHeight = Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - listY);
+        var listVisibleHeight = GetListHeight(tipsY, listY, scale);
         _currentListVisibleHeight = listVisibleHeight;
 
         _itemHitRects.Clear();
@@ -476,6 +523,11 @@ public class LevelVanity : LevelBase
         var saveIdx = SaveIdx;
         var itemHeight = ItemHeight * scale;
 
+        // The value column is capped so names keep most of the row in narrow menus.
+        var valueWidth = Math.Min(ValueWidth * scale, listWidth * MaxValueWidthFactor);
+        var valueX = x + listWidth - valueWidth;
+        var nameX = x + 10f * scale;
+
         for (var i = 0; i < VanityStore.VisibleSlots.Length; i++)
         {
             var slot = VanityStore.VisibleSlots[i];
@@ -497,12 +549,12 @@ public class LevelVanity : LevelBase
                 var textColor = selected ? Color.Yellow : Color.White;
                 var textY = currentY + itemHeight * 0.75f;
 
-                Text.DrawText(new StringBuilder(VanityStore.SlotNames[i]),
-                    new Vector2(x + 10f * scale, textY), textColor, 0.7f * scale, 0);
+                DrawFittedText(new StringBuilder(VanityStore.SlotNames[i]),
+                    new Vector2(nameX, textY), textColor, 0.7f * scale, 0, valueX - nameX - 10f * scale);
 
                 var valStr = FormatSlotValue(slot, playerId, saveIdx);
-                Text.DrawText(new StringBuilder(valStr),
-                    new Vector2(x + listWidth - ValueWidth * scale, textY), textColor, 0.7f * scale, 0);
+                DrawFittedText(new StringBuilder(valStr),
+                    new Vector2(valueX, textY), textColor, 0.7f * scale, 0, valueWidth - 8f * scale);
             }
 
             currentY += itemHeight;
@@ -514,8 +566,8 @@ public class LevelVanity : LevelBase
     {
         if (_candidateList == null || _candidateList.Count == 0)
         {
-            Text.DrawText(new StringBuilder("No items discovered for this slot."),
-                new Vector2(x, currentY + 10f * scale), new Color(0.7f, 0.7f, 0.7f, 1f), 0.7f * scale, 0);
+            DrawFittedText(new StringBuilder("No items discovered for this slot."),
+                new Vector2(x, currentY + 10f * scale), new Color(0.7f, 0.7f, 0.7f, 1f), 0.7f * scale, 0, listWidth);
             return;
         }
 
@@ -544,8 +596,8 @@ public class LevelVanity : LevelBase
                 var lDef = LootCatalog.lootDef[lootIdx];
                 var name = lDef.title.Length > 0 ? lDef.title[Game1.language] : lDef.name;
 
-                Text.DrawText(new StringBuilder(name),
-                    new Vector2(x + 10f * scale, textY), textColor, 0.7f * scale, 0);
+                DrawFittedText(new StringBuilder(name),
+                    new Vector2(x + 10f * scale, textY), textColor, 0.7f * scale, 0, listWidth - 100f * scale);
 
                 // Show the lootIdx on the right so the user can cross-reference with config.
                 Text.DrawText(new StringBuilder("#" + lootIdx),
@@ -575,8 +627,10 @@ public class LevelVanity : LevelBase
     private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float scale)
     {
         var useKeyboard = player.inputProfile.keyMouseEnable;
-        var action = useKeyboard ? "[Space]" : "[a]";
+        // The game measures any literal '[' as a fixed-width icon, so plain key names are written without brackets to keep the fitting exact.
+        var action = useKeyboard ? "Space" : "[a]";
         var centerX = boxX + boxWidth / 2f;
+        var maxWidth = boxWidth - 40f * scale;
 
         var top = new StringBuilder();
         if (_mode == Mode.ItemPicker)
@@ -593,11 +647,22 @@ public class LevelVanity : LevelBase
             top.Append($"\u02ef{nakedKb}\u02f0 Naked  |  ");
             top.Append(useKeyboard ? "\u02efBksp\u02f0 Reset" : "\u02ef[x]\u02f0 Reset");
         }
-        Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
+        DrawFittedText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, maxWidth, player, 1);
 
         var bottom = new StringBuilder();
         bottom.Append("\u02ef[b]\u02f0 Back");
-        Text.DrawText(bottom, new Vector2(centerX, tipsY + 30f * scale), Color.White, 0.6f * scale, 1, player, 1);
+        DrawFittedText(bottom, new Vector2(centerX, tipsY + 30f * scale), Color.White, 0.6f * scale, 1, maxWidth,
+            player, 1);
+    }
+
+    // Draws text squeezed horizontally to fit maxWidth, text that already fits keeps its normal width.
+    // The game's width-limited DrawText uses a different glyph origin than the plain one and does not pick the font texture, so both are corrected here.
+    private static void DrawFittedText(StringBuilder text, Vector2 position, Color color, float size, int align,
+        float maxWidth, Player plr = null, int replaceIcons = 0)
+    {
+        Text.texture = ConfigMgr.accessiblefont ? Text.textAccessibleTex : Text.textTex;
+        var origin = position - new Vector2(8f, 16f) * (size * 0.8f);
+        Text.DrawText(text, origin, color, size, align, Math.Max(1f, maxWidth), plr, replaceIcons, false, false);
     }
 
     // -- scrolling --
